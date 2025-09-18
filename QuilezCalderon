@@ -1,0 +1,100 @@
+# nottem - SOLUCIÓN (.R / .Rmd)
+# Requisitos: tseries; opcional ggplot2
+# install.packages("tseries"); install.packages("ggplot2")
+
+library(tseries)
+suppressWarnings({suppressMessages(library(ggplot2))})
+
+# 1) Carga y exploración ------------------------------------------------------
+data("nottem")
+
+cat("Clase:", class(nottem), "\n")
+print(summary(nottem))
+cat("Inicio:", paste(start(nottem), collapse = "-"),
+    " | Fin:", paste(end(nottem), collapse = "-"),
+    " | Frecuencia:", frequency(nottem), "\n\n")
+
+par(mfrow = c(1,1))
+plot(nottem, main = "Temperaturas Mensuales en Nottingham (1920-1939)",
+     xlab = "Año", ylab = "Temperatura (°F)", col = "blue")
+cat("Media:", mean(nottem), " | Desv.Est.:", sd(nottem), "\n\n")
+
+# 2) Descomposición (tendencia/estacionalidad/ruido) -------------------------
+dc <- decompose(nottem, type = "additive")
+par(mfrow = c(4,1), mar = c(3,4,2,1))
+plot(nottem, main = "Serie original")
+plot(dc$trend, main = "Tendencia")
+plot(dc$seasonal, main = "Estacionalidad")
+plot(dc$random, main = "Resto (aleatorio)")
+
+cat("--- Observación ---\n",
+    "Estacionalidad anual marcada (ciclos de 12 meses) y leve variación de tendencia.\n\n")
+
+# 3) Estacionariedad (ACF/PACF + Dickey-Fuller) ------------------------------
+par(mfrow = c(2,2), mar = c(3,3,2,1))
+acf(nottem, main = "ACF (nivel)")
+pacf(nottem, main = "PACF (nivel)")
+
+cat("ADF test (nivel):\n"); print(adf.test(nottem))
+
+# 4) Transformación si es necesario (diferenciación) --------------------------
+nottem_diff <- diff(nottem, differences = 1)
+
+par(mfrow = c(2,2), mar = c(3,3,2,1))
+plot(nottem_diff, main = "Diff( nottem )", ylab = "Δ Temperatura")
+acf(nottem_diff, main = "ACF Diff")
+pacf(nottem_diff, main = "PACF Diff")
+
+cat("\nADF test (diff):\n"); print(adf.test(nottem_diff))
+cat("\n--- Conclusión de estacionariedad ---\n",
+    "La serie en nivel muestra estacionalidad fuerte; tras diferenciar, la ADF suele indicar estacionariedad.\n\n")
+
+# 5) Detección de valores atípicos -------------------------------------------
+# Basado en residuos de la descomposición
+resid <- na.omit(dc$random)
+z <- (resid - mean(resid, na.rm = TRUE)) / sd(resid, na.rm = TRUE)
+idx_out <- which(abs(z) > 3) # umbral conservador
+out_time <- time(resid)[idx_out]
+out_vals <- resid[idx_out]
+
+par(mfrow = c(1,1), mar = c(4,4,2,1))
+plot(nottem, main = "nottem con posibles atípicos (|z_residuo|>3)",
+     ylab = "Temperatura (°F)", xlab = "Año")
+if (length(idx_out) > 0) {
+  points(out_time, dc$trend[!is.na(dc$random)][idx_out] +
+                   dc$seasonal[!is.na(dc$random)][idx_out] + out_vals,
+         pch = 19, col = "red")
+  legend("topleft", legend = "Posibles atípicos", pch = 19, col = "red", bty = "n")
+}
+
+# Boxplot estacional por mes
+par(mfrow = c(1,1))
+boxplot(nottem ~ cycle(nottem), col = "lightgray",
+        main = "Distribución mensual (estacionalidad)",
+        xlab = "Mes", ylab = "Temperatura (°F)")
+
+cat("--- Atípicos detectados (resumen) ---\n")
+if (length(idx_out) == 0) {
+  cat("No se detectaron valores con |z|>3 en los residuos.\n\n")
+} else {
+  print(data.frame(fecha = as.yearmon(out_time), z_score = z[idx_out]))
+  cat("\nLos atípicos corresponden a desviaciones puntuales respecto al patrón estacional.\n\n")
+}
+
+# (Opcional) Visualización con ggplot2
+try({
+  df <- data.frame(
+    date = as.Date(time(nottem)),
+    value = as.numeric(nottem),
+    month = factor(cycle(nottem), levels = 1:12)
+  )
+  ggplot(df, aes(date, value)) + geom_line() +
+    labs(title = "nottem (línea de tiempo)", x = "Fecha", y = "Temperatura (°F)")
+}, silent = TRUE)
+
+# Resumen final
+cat("=== RESUMEN ===\n",
+    "- Tendencia: leve variación a lo largo de 1920-1939.\n",
+    "- Estacionalidad: fuerte ciclo anual (invierno frío / verano cálido).\n",
+    "- Estacionariedad: no en nivel por estacionalidad; tras diff, mejora (ADF y ACF/PACF).\n",
+    "- Atípicos: pocos y aislados; visualizados sobre la serie y por mes.\n")
